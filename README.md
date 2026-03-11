@@ -6,7 +6,7 @@
 
 Flexible metrics for better decisions. A companion repository to the blog post.
 
-📄 **[Read the post here](https://moltaire.github.io/bayesian-ab-testing)**
+📄 **[Read the post here](https://moltaire.github.io/bayesian-ab-testing)** &nbsp;|&nbsp; 🚀 **[Try the interactive dashboard](https://bayesian-ab-dashboard.streamlit.app/)** &nbsp;|&nbsp; [Dashboard source](https://github.com/moltaire/bayesian-ab-dashboard)
 
 ## Installation
 
