@@ -84,27 +84,29 @@ class TestConjugate:
         post = bayesian.beta_posterior(n=10_000, conversions=1200)
         assert abs(post.mean() - 0.12) < 0.01
 
-    def test_sequential_analysis_returns_dataframe(self):
-        """Sequential analysis returns DataFrame with expected columns."""
+    def test_sequential_analysis_returns_result(self):
+        """Sequential analysis returns SequentialAnalysisResult with expected columns."""
         data = simulation.simulate_ab_test(n_days=3, seed=42)
         result = bayesian.sequential_analysis(data, seed=42)
-        assert len(result) == 3
-        assert "prob_b_better" in result.columns
-        assert "expected_loss_a" in result.columns
-        assert "expected_loss_b" in result.columns
-        assert "prob_above_rope" in result.columns
+        assert isinstance(result, bayesian.SequentialAnalysisResult)
+        assert result.rope == 0.01
+        assert len(result.results) == 3
+        assert "prob_b_better" in result.results.columns
+        assert "expected_loss_a" in result.results.columns
+        assert "expected_loss_b" in result.results.columns
+        assert "prob_above_rope" in result.results.columns
         # HDI columns
-        assert "mean_a" in result.columns
-        assert "mean_b" in result.columns
-        assert "hdi_a_lo" in result.columns
-        assert "hdi_b_hi" in result.columns
+        assert "mean_a" in result.results.columns
+        assert "mean_b" in result.results.columns
+        assert "hdi_a_lo" in result.results.columns
+        assert "hdi_b_hi" in result.results.columns
 
     def test_sequential_analysis_monotonic_uncertainty(self):
         """Expected loss should generally decrease over time (more data = less uncertainty)."""
         data = simulation.simulate_ab_test(n_days=10, p_a=0.10, p_b=0.15, seed=42)
         result = bayesian.sequential_analysis(data, seed=42)
         # Not strictly monotonic due to randomness, but end should be lower than start
-        assert result["expected_loss_b"].iloc[-1] < result["expected_loss_b"].iloc[0]
+        assert result.results["expected_loss_b"].iloc[-1] < result.results["expected_loss_b"].iloc[0]
 
 
 class TestSimulation:
@@ -182,8 +184,8 @@ class TestUsageExample:
 
         # Verify results
         assert len(data) == 20  # 10 days x 2 variants
-        assert len(results) == 10
-        assert "prob_b_better" in results.columns
+        assert len(results.results) == 10
+        assert "prob_b_better" in results.results.columns
         assert fig is not None
 
         plt.close(fig)

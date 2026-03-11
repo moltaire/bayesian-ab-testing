@@ -48,6 +48,24 @@ class TestProportionTest:
         # (can fail by chance ~5% of time)
         assert result.p_value > 0.01
 
+    def test_proportion_test_post_hoc_power(self):
+        """Post-hoc power is high when effect is large and sample size is big."""
+        data = simulation.simulate_ab_test(
+            n_days=20, daily_n=500, p_a=0.10, p_b=0.15, seed=42
+        )
+        result = frequentist.proportion_test(data)
+        assert 0.0 <= result.post_hoc_power <= 1.0
+        assert result.post_hoc_power > 0.9  # large effect + big sample => high power
+
+    def test_proportion_test_post_hoc_power_low(self):
+        """Post-hoc power is low when effect is tiny and sample size is small."""
+        data = simulation.simulate_ab_test(
+            n_days=3, daily_n=50, p_a=0.10, p_b=0.11, seed=42
+        )
+        result = frequentist.proportion_test(data)
+        assert 0.0 <= result.post_hoc_power <= 1.0
+        assert result.post_hoc_power < 0.5
+
     def test_proportion_test_rates(self):
         """Test computes sensible rates."""
         data = simulation.simulate_ab_test(

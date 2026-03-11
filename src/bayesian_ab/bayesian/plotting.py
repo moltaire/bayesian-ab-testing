@@ -11,7 +11,7 @@ def plot_sequential_metrics(results, thresholds=None, figsize=None, rope=None):
     """Plot HDI, P(B>A), ROPE probability, and expected loss over time.
 
     Args:
-        results: DataFrame from sequential_analysis with columns:
+        results: SequentialAnalysisResult or DataFrame with columns:
             day, prob_b_better, prob_above_rope, expected_loss_b,
             mean_a, mean_b, hdi_a_lo, hdi_a_hi, hdi_b_lo, hdi_b_hi
         thresholds: dict with keys 'prob' (default 0.95) and 'loss' (default 0.001)
@@ -21,6 +21,12 @@ def plot_sequential_metrics(results, thresholds=None, figsize=None, rope=None):
     Returns:
         fig, axs: Matplotlib figure and axes (1x4 grid)
     """
+    from .conjugate import SequentialAnalysisResult
+
+    if isinstance(results, SequentialAnalysisResult):
+        if rope is None:
+            rope = results.rope
+        results = results.results
     if thresholds is None:
         thresholds = {"prob": 0.95, "loss": 0.001}
     if figsize is None:

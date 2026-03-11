@@ -5,10 +5,11 @@ including power analysis and hypothesis testing for proportions.
 """
 
 from dataclasses import dataclass
-from typing import Literal, Tuple
+from typing import List, Literal, Tuple
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 from statsmodels.stats.power import zt_ind_solve_power
 from statsmodels.stats.proportion import (
     proportion_confint,
@@ -94,6 +95,8 @@ class ProportionTestResult:
         Sample size for variant B
     alternative : str
         Alternative hypothesis ('two-sided', 'larger', 'smaller')
+    post_hoc_power : float
+        Observed (post-hoc) power given the observed effect size and sample sizes
     """
 
     z_statistic: float
@@ -109,6 +112,7 @@ class ProportionTestResult:
     n_a: int
     n_b: int
     alternative: str
+    post_hoc_power: float
 
     def __repr__(self):
         return "\n".join(
@@ -119,7 +123,8 @@ class ProportionTestResult:
                 f"rate_b={self.rate_b:.4f}, absolute_lift={self.absolute_lift:.4f}, ",
                 f"relative_lift={self.relative_lift:.4f}, ci_a={self.ci_a}, ",
                 f"ci_b={self.ci_b}, n_a={self.n_a}, n_b={self.n_b}, ",
-                f"alternative='{self.alternative}')",
+                f"alternative='{self.alternative}', ",
+                f"post_hoc_power={self.post_hoc_power:.4f})",
             ]
         )
 
@@ -265,6 +270,17 @@ def proportion_test(
     # Determine significance
     significant = p_value < alpha
 
+    # Post-hoc power: power to detect the observed effect with these sample sizes
+    observed_effect = proportion_effectsize(rate_b, rate_a)
+    ratio = n_b / n_a if n_a > 0 else 1.0
+    post_hoc_power = zt_ind_solve_power(
+        effect_size=observed_effect,
+        nobs1=n_a,
+        alpha=alpha,
+        ratio=ratio,
+        alternative=alternative,
+    )
+
     return ProportionTestResult(
         z_statistic=z_stat,
         p_value=p_value,
@@ -279,4 +295,132 @@ def proportion_test(
         n_a=int(n_a),
         n_b=int(n_b),
         alternative=alternative,
+        post_hoc_power=float(post_hoc_power),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Group sequential testing
+# ---------------------------------------------------------------------------
+
+def _obrien_fleming_alpha(t: float, alpha: float) -> float:
+    """O'Brien-Fleming spending function: α(t) = 2 - 2Φ(z_{α/2} / √t)."""
+    z = stats.norm.ppf(1 - alpha / 2)
+    return float(2 * (1 - stats.norm.cdf(z / np.sqrt(t))))
+
+
+def _pocock_alpha(t: float, alpha: float) -> float:
+    """Pocock spending function: α(t) = α * ln(1 + (e-1)*t)."""
+    return float(alpha * np.log(1 + (np.e - 1) * t))
+
+
+_SPENDING_FNS = {
+    "obrien_fleming": _obrien_fleming_alpha,
+    "pocock": _pocock_alpha,
+}
+
+
+@dataclass
+class GroupSequentialResult:
+    """Result of group sequential analysis.
+
+    Attributes
+    ----------
+    results : pd.DataFrame
+        Per-look metrics: day, z_statistic, p_value, cumulative_alpha,
+        boundary_alpha, rejected, rate_a, rate_b, n_a, n_b.
+    stopped : bool
+        Whether the test was stopped early.
+    stopped_at : int or None
+        Day at which the test was stopped (None if not stopped).
+    spending : str
+        Alpha-spending function used.
+    alpha : float
+        Overall significance level.
+    """
+
+    results: pd.DataFrame
+    stopped: bool
+    stopped_at: int | None
+    spending: str
+    alpha: float
+
+
+def group_sequential_analysis(
+    data: pd.DataFrame,
+    alpha: float = 0.05,
+    spending: Literal["obrien_fleming", "pocock"] = "obrien_fleming",
+) -> GroupSequentialResult:
+    """Run group sequential test with alpha-spending on daily A/B data.
+
+    Performs a z-test at each interim look (day) using cumulative data,
+    spending alpha according to the chosen spending function.
+
+    Parameters
+    ----------
+    data : pd.DataFrame
+        Columns: day, variant ('A'/'B'), conversions, n.
+        Same format as ``simulate_ab_test`` output.
+    alpha : float
+        Overall significance level.
+    spending : str
+        Alpha-spending function: 'obrien_fleming' or 'pocock'.
+
+    Returns
+    -------
+    GroupSequentialResult
+    """
+    spend_fn = _SPENDING_FNS[spending]
+
+    data = data.copy()
+    data["n_cum"] = data.groupby("variant")["n"].cumsum()
+    data["conversions_cum"] = data.groupby("variant")["conversions"].cumsum()
+
+    days = sorted(data["day"].unique())
+    n_looks = len(days)
+    alpha_spent = 0.0
+    rows: List[dict] = []
+    stopped = False
+    stopped_at = None
+
+    for i, day in enumerate(days):
+        t = (i + 1) / n_looks  # information fraction
+        cumulative_alpha = spend_fn(t, alpha)
+        incremental_alpha = max(cumulative_alpha - alpha_spent, 1e-12)
+        alpha_spent = cumulative_alpha
+
+        day_data = data.query("day == @day")
+        n_a = int(day_data.query("variant == 'A'")["n_cum"].values[0])
+        n_b = int(day_data.query("variant == 'B'")["n_cum"].values[0])
+        c_a = int(day_data.query("variant == 'A'")["conversions_cum"].values[0])
+        c_b = int(day_data.query("variant == 'B'")["conversions_cum"].values[0])
+
+        z_stat, p_value = proportions_ztest(
+            count=[c_b, c_a], nobs=[n_b, n_a], alternative="two-sided",
+        )
+        rejected = (not stopped) and (p_value < incremental_alpha)
+
+        rows.append({
+            "day": day,
+            "z_statistic": float(z_stat),
+            "p_value": float(p_value),
+            "cumulative_alpha": cumulative_alpha,
+            "boundary_alpha": incremental_alpha,
+            "rejected": rejected,
+            "rate_a": c_a / n_a,
+            "rate_b": c_b / n_b,
+            "n_a": n_a,
+            "n_b": n_b,
+        })
+
+        if rejected and not stopped:
+            stopped = True
+            stopped_at = day
+
+    return GroupSequentialResult(
+        results=pd.DataFrame(rows),
+        stopped=stopped,
+        stopped_at=stopped_at,
+        spending=spending,
+        alpha=alpha,
     )

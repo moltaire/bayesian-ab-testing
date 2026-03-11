@@ -40,13 +40,33 @@ def beta_posterior(n, conversions, prior=None):
     return stats.beta(prior.alpha + conversions, prior.beta + (n - conversions))
 
 
+@dataclass
+class SequentialAnalysisResult:
+    """Result of Bayesian sequential analysis.
+
+    Attributes
+    ----------
+    results : pd.DataFrame
+        Per-day metrics: day, prob_b_better, expected_loss_a, expected_loss_b,
+        prob_above_rope, mean_a, mean_b, hdi_a_lo, hdi_a_hi, hdi_b_lo, hdi_b_hi.
+    rope : float
+        ROPE threshold used.
+    """
+
+    results: pd.DataFrame
+    rope: float
+
+
 def sequential_analysis(data, prior_a=None, prior_b=None, rope=0.01,
                         n_samples=100_000, seed=None):
     """Run Bayesian sequential analysis over daily data.
 
-    Returns DataFrame with metrics (prob_b_better, expected_loss, ROPE) per day.
     Expects columns: day, variant ('A'/'B'), n, conversions.
     Cumulative columns (n_cum, conversions_cum) are computed if missing.
+
+    Returns
+    -------
+    SequentialAnalysisResult
     """
     rng = np.random.default_rng(seed)
 
@@ -55,7 +75,7 @@ def sequential_analysis(data, prior_a=None, prior_b=None, rope=0.01,
         data["n_cum"] = data.groupby("variant")["n"].cumsum()
         data["conversions_cum"] = data.groupby("variant")["conversions"].cumsum()
 
-    results = []
+    rows = []
     for day in sorted(data["day"].unique()):
         day_data = data.query("day == @day")
         n_a = day_data.query("variant == 'A'")["n_cum"].values[0]
@@ -71,7 +91,7 @@ def sequential_analysis(data, prior_a=None, prior_b=None, rope=0.01,
         loss_a, loss_b = expected_loss(s_a, s_b)
         hdi_a = hdi(s_a)
         hdi_b = hdi(s_b)
-        results.append({
+        rows.append({
             "day": day,
             "prob_b_better": prob_b_better(s_a, s_b),
             "expected_loss_a": loss_a,
@@ -85,4 +105,7 @@ def sequential_analysis(data, prior_a=None, prior_b=None, rope=0.01,
             "hdi_b_hi": hdi_b[1],
         })
 
-    return pd.DataFrame(results)
+    return SequentialAnalysisResult(
+        results=pd.DataFrame(rows),
+        rope=rope,
+    )
